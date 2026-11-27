@@ -14,6 +14,7 @@ from sklearn.metrics import mean_squared_error, r2_score
 
 torch.manual_seed(0)
 
+
 def get_data(train_ds, valid_ds, batch_size, shuffle=True):
     return (
         DataLoader(train_ds, batch_size=batch_size, shuffle=shuffle),
@@ -90,6 +91,88 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience = 10):
 
   return (valid_losses, train_losses)
 
+def kcrossfold(k, param_grid, data_train):
+  best_loss = float("inf")
+  best_params = None
+
+  for lr, wd, layers, neurons, dropout in product(
+      param_grid["learning_rate"],
+      param_grid["weight_decay"],
+      param_grid["hidden_layers"],
+      param_grid["neurons_hidden"],
+      param_grid["dropout_rate"]
+  ):
+
+      fold_losses = []
+
+      print(f"lr={lr}, "
+            f"wd={wd}, "
+            f"layers={layers}, "
+            f"neurons={neurons}, "
+            f"dropout={dropout}")
+
+      for fold, (train_idx, valid_idx) in enumerate(kf.split(data_train), 1):
+
+          train_fold = data_train.iloc[train_idx]
+          valid_fold = data_train.iloc[valid_idx]
+
+          X_train, scaling_stats = preprocess(
+              train_fold.drop(columns=["Response"])
+          )
+          X_valid, _ = preprocess(
+              valid_fold.drop(columns=["Response"]),
+              scaling_stats
+          )
+          X_valid = X_valid.reindex(columns=X_train.columns, fill_value=0)
+
+          X_train = torch.from_numpy(X_train.to_numpy(dtype="float32"))
+          X_valid = torch.from_numpy(X_valid.to_numpy(dtype="float32"))
+          y_train = torch.from_numpy(train_fold[['Response']].to_numpy(dtype="float32"))
+          y_valid = torch.from_numpy(valid_fold[['Response']].to_numpy(dtype="float32"))
+
+          y_mean, y_std = y_train.mean(), y_train.std()
+          y_train = (y_train - y_mean) / y_std
+          y_valid = (y_valid - y_mean) / y_std
+
+
+          train_ds = TensorDataset(X_train, y_train)
+          valid_ds = TensorDataset(X_valid, y_valid)
+
+          train_dl, valid_dl = get_data(train_ds, valid_ds, batch_size)
+          in_features = X_train.size(1)
+          out_features = y_train.size(1)
+
+          model, opt = get_model(in_features, out_features, lr, layers, wd, neurons, dropout)
+
+          valid_losses, _ = fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience = 10)
+          fold_loss = min(valid_losses)
+          fold_losses.append(fold_loss)
+          print(f"Fold {fold}: "
+                f"{fold_loss:.6f}")
+
+      mean_loss = np.mean(fold_losses)
+
+      std_loss = np.std(fold_losses)
+
+      print(f"CV Loss = {mean_loss:.6f} ± {std_loss:.6f}")
+
+      if mean_loss < best_loss:
+        best_loss = mean_loss
+
+        best_params = {
+          "learning_rate": lr,
+          "weight_decay": wd,
+          "hidden_layers": layers,
+          "neurons_hidden": neurons,
+          "dropout_rate": dropout
+          }
+  print("\n================")
+  print("BEST PARAMETERS")
+  print("================")
+  print(best_params)
+
+  print(f"Best CV Loss: {best_loss:.6f}")
+
 
 data = pd.read_csv("data/fire_response_train.csv")
 # Split training data 80/20
@@ -119,121 +202,6 @@ param_grid = {
     "neurons_hidden": [16, 32, 64, 128, 256, 512],
     "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5], 
 }
-
-best_loss = float("inf")
-best_params = None
-
-for lr, wd, layers, neurons, dropout in product(
-    param_grid["learning_rate"],
-    param_grid["weight_decay"],
-    param_grid["hidden_layers"],
-    param_grid["neurons_hidden"],
-    param_grid["dropout_rate"]
-):
-
-    fold_losses = []
-
-    print(
-    f"lr={lr}, "
-    f"wd={wd}, "
-    f"layers={layers}, "
-    f"neurons={neurons}, "
-    f"dropout={dropout}"
-)
-
-    for fold, (
-        train_idx,
-        valid_idx
-    ) in enumerate(kf.split(data_train), 1):
-
-        train_fold = data_train.iloc[train_idx]
-        valid_fold = data_train.iloc[valid_idx]
-
-        X_train, scaling_stats = preprocess(
-            train_fold.drop(columns=["Response"])
-        )
-        X_valid, _ = preprocess(
-            valid_fold.drop(columns=["Response"]),
-            scaling_stats
-        )
-        X_valid = X_valid.reindex(columns=X_train.columns, fill_value=0)
-
-        X_train = torch.from_numpy(X_train.to_numpy(dtype="float32"))
-        X_valid = torch.from_numpy(X_valid.to_numpy(dtype="float32"))
-        y_train = torch.from_numpy(train_fold[['Response']].to_numpy(dtype="float32"))
-        y_valid = torch.from_numpy(valid_fold[['Response']].to_numpy(dtype="float32"))
-
-        y_mean, y_std = y_train.mean(), y_train.std()
-        y_train = (y_train - y_mean) / y_std
-        y_valid = (y_valid - y_mean) / y_std
-
-
-        train_ds = TensorDataset(X_train, y_train)
-        valid_ds = TensorDataset(X_valid, y_valid)
-
-        train_dl, valid_dl = get_data(train_ds, valid_ds, batch_size)
-        in_features = X_train.size(1)
-        out_features = y_train.size(1)
-
-        model, opt = get_model(
-        in_features=in_features,
-        out_features=out_features,
-        learning_rate=lr,
-        n_hidden_layers=layers,
-        weight_decay=wd,
-        neurons_hidden=neurons,
-        dropout_rate=dropout)
-
-        valid_losses, _ = fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience = 10)
-
-        fold_loss = min(valid_losses)
-
-        fold_losses.append(
-                    fold_loss
-                )
-
-        print(
-                    f"Fold {fold}: "
-                    f"{fold_loss:.6f}"
-                )
-
-    mean_loss = np.mean(
-            fold_losses
-        )
-
-    std_loss = np.std(
-            fold_losses
-        )
-
-    print(
-            f"CV Loss = "
-            f"{mean_loss:.6f} "
-            f"± "
-            f"{std_loss:.6f}"
-        )
-
-    if mean_loss < best_loss:
-
-            best_loss = mean_loss
-
-            best_params = {
-                "learning_rate": lr,
-                "weight_decay": wd,
-                "hidden_layers": layers,
-                "neurons_hidden": neurons,
-                "dropout_rate": dropout
-            }
-
-
-print("\n================")
-print("BEST PARAMETERS")
-print("================")
-print(best_params)
-
-print(
-    f"Best CV Loss: "
-    f"{best_loss:.6f}"
-)
 
 X_train_final, train_scaling_stats = preprocess(
     data_train.drop(columns=["Response"])
