@@ -12,8 +12,7 @@ from sklearn.model_selection import KFold
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.metrics import mean_squared_error, r2_score
 
-torch.manual_seed(0)
-
+torch.manual_seed(0) 
 
 def get_data(train_ds, valid_ds, batch_size, shuffle=True):
     return (
@@ -91,88 +90,60 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience = 10):
 
   return (valid_losses, train_losses)
 
-def kcrossfold(k, param_grid, data_train):
-  best_loss = float("inf")
-  best_params = None
+def prepare_folds(k, data_train, seed=0):
+  kf = KFold(n_splits=k, shuffle=True, random_state=seed)
+  folds = []
+
+  for train_idx, valid_idx in kf.split(data_train):
+    train_fold = data_train.iloc[train_idx]
+    valid_fold = data_train.iloc[valid_idx]
+
+    X_train, scaling_stats = preprocess(train_fold.drop(columns=["Response"]))
+    X_valid, _ = preprocess(valid_fold.drop(columns=["Response"]), scaling_stats)
+    X_valid = X_valid.reindex(columns=X_train.columns, fill_value=0)
+
+    X_train = torch.from_numpy(X_train.to_numpy(dtype="float32"))
+    X_valid = torch.from_numpy(X_valid.to_numpy(dtype="float32"))
+    y_train = torch.from_numpy(train_fold[["Response"]].to_numpy(dtype="float32"))
+    y_valid = torch.from_numpy(valid_fold[["Response"]].to_numpy(dtype="float32"))
+
+    y_mean, y_std = y_train.mean(), y_train.std()
+    y_train = (y_train - y_mean) / y_std
+    y_valid = (y_valid - y_mean) / y_std
+
+    folds.append((
+        TensorDataset(X_train, y_train),
+        TensorDataset(X_valid, y_valid),
+        X_train.size(1),
+        y_train.size(1),
+    ))
+  return folds
+
+
+def kcrossfold(k, param_grid, data_train, loss_func):
+  folds = prepare_folds(k, data_train)   # done ONCE
+  best_loss, best_params = float("inf"), None
 
   for lr, wd, layers, neurons, dropout in product(
-      param_grid["learning_rate"],
-      param_grid["weight_decay"],
-      param_grid["hidden_layers"],
-      param_grid["neurons_hidden"],
-      param_grid["dropout_rate"]
+      param_grid["learning_rate"], param_grid["weight_decay"],
+      param_grid["hidden_layers"], param_grid["neurons_hidden"],
+      param_grid["dropout_rate"],
   ):
+    fold_losses = []
+    for train_ds, valid_ds, in_features, out_features in folds:
+      train_dl, valid_dl = get_data(train_ds, valid_ds, batch_size)
+      model, opt = get_model(in_features, out_features, lr, layers, wd, neurons, dropout)
+      valid_losses, _ = fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience=10)
+      fold_losses.append(min(valid_losses))
 
-      fold_losses = []
+    mean_loss = np.mean(fold_losses)
+    print(f"lr={lr}, wd={wd}, layers={layers}, neurons={neurons}, dropout={dropout} -> {mean_loss:.6f} ± {np.std(fold_losses):.6f}")
 
-      print(f"lr={lr}, "
-            f"wd={wd}, "
-            f"layers={layers}, "
-            f"neurons={neurons}, "
-            f"dropout={dropout}")
+    if mean_loss < best_loss:
+      best_loss = mean_loss
+      best_params = dict(learning_rate=lr, weight_decay=wd, hidden_layers=layers, neurons_hidden=neurons, dropout_rate=dropout)
 
-      for fold, (train_idx, valid_idx) in enumerate(kf.split(data_train), 1):
-
-          train_fold = data_train.iloc[train_idx]
-          valid_fold = data_train.iloc[valid_idx]
-
-          X_train, scaling_stats = preprocess(
-              train_fold.drop(columns=["Response"])
-          )
-          X_valid, _ = preprocess(
-              valid_fold.drop(columns=["Response"]),
-              scaling_stats
-          )
-          X_valid = X_valid.reindex(columns=X_train.columns, fill_value=0)
-
-          X_train = torch.from_numpy(X_train.to_numpy(dtype="float32"))
-          X_valid = torch.from_numpy(X_valid.to_numpy(dtype="float32"))
-          y_train = torch.from_numpy(train_fold[['Response']].to_numpy(dtype="float32"))
-          y_valid = torch.from_numpy(valid_fold[['Response']].to_numpy(dtype="float32"))
-
-          y_mean, y_std = y_train.mean(), y_train.std()
-          y_train = (y_train - y_mean) / y_std
-          y_valid = (y_valid - y_mean) / y_std
-
-
-          train_ds = TensorDataset(X_train, y_train)
-          valid_ds = TensorDataset(X_valid, y_valid)
-
-          train_dl, valid_dl = get_data(train_ds, valid_ds, batch_size)
-          in_features = X_train.size(1)
-          out_features = y_train.size(1)
-
-          model, opt = get_model(in_features, out_features, lr, layers, wd, neurons, dropout)
-
-          valid_losses, _ = fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience = 10)
-          fold_loss = min(valid_losses)
-          fold_losses.append(fold_loss)
-          print(f"Fold {fold}: "
-                f"{fold_loss:.6f}")
-
-      mean_loss = np.mean(fold_losses)
-
-      std_loss = np.std(fold_losses)
-
-      print(f"CV Loss = {mean_loss:.6f} ± {std_loss:.6f}")
-
-      if mean_loss < best_loss:
-        best_loss = mean_loss
-
-        best_params = {
-          "learning_rate": lr,
-          "weight_decay": wd,
-          "hidden_layers": layers,
-          "neurons_hidden": neurons,
-          "dropout_rate": dropout
-          }
-  print("\n================")
-  print("BEST PARAMETERS")
-  print("================")
-  print(best_params)
-
-  print(f"Best CV Loss: {best_loss:.6f}")
-
+  return best_params, best_loss
 
 data = pd.read_csv("data/fire_response_train.csv")
 # Split training data 80/20
@@ -188,12 +159,6 @@ epochs = 30
 
 loss_func = nn.MSELoss()
 
-kf = KFold(
-    n_splits=10,
-    shuffle=True,
-    random_state=0
-)
-
 # Hyperparameter tuning
 param_grid = {
     "learning_rate": [1e-5, 1e-4, 1e-3, 1e-2],
@@ -203,72 +168,35 @@ param_grid = {
     "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5], 
 }
 
-X_train_final, train_scaling_stats = preprocess(
-    data_train.drop(columns=["Response"])
-)
+best_params, best_loss = kcrossfold(2, param_grid, data_train, loss_func)
 
-X_train_final = torch.tensor(
-    X_train_final.to_numpy(
-        dtype=np.float32
-    )
-)
-
-y_train_final = torch.tensor(
-    data_train[["Response"]]
-    .to_numpy(dtype=np.float32)
-)
+X_train_final, train_scaling_stats = preprocess(data_train.drop(columns=["Response"]))
+X_train_final = torch.tensor(X_train_final.to_numpy(dtype=np.float32))
+y_train_final = torch.tensor(data_train[["Response"]].to_numpy(dtype=np.float32))
 
 y_mean = y_train_final.mean()
 y_std = y_train_final.std()
 
-y_train_final = (
-    y_train_final - y_mean
-) / y_std
+y_train_final = (y_train_final - y_mean) / y_std
 
-train_ds = TensorDataset(
-    X_train_final,
-    y_train_final
-)
+train_ds = TensorDataset(X_train_final, y_train_final)
 
-train_dl = DataLoader(
-    train_ds,
-    batch_size=batch_size,
-    shuffle=True
-)
+train_dl = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
 
 final_model, final_opt = get_model(
-    in_features=X_train_final.shape[1],
+    X_train_final.shape[1], 
     out_features=1,
-    learning_rate=best_params[
-        "learning_rate"
-    ],
-    n_hidden_layers=best_params[
-        "hidden_layers"
-    ],
-    weight_decay=best_params[
-        "weight_decay"
-    ],
-    neurons_hidden=best_params[
-        "neurons_hidden"
-    ],
-    dropout_rate=best_params[
-        "dropout_rate"
-    ]
+    learning_rate=best_params["learning_rate"],
+    n_hidden_layers=best_params["hidden_layers"],
+    weight_decay=best_params["weight_decay"],
+    neurons_hidden=best_params["neurons_hidden"],
+    dropout_rate=best_params["dropout_rate"]
 )
 
 for epoch in range(epochs):
-
     final_model.train()
-
     for xb, yb in train_dl:
-
-        loss_batch(
-            final_model,
-            loss_func,
-            xb,
-            yb,
-            final_opt
-        )
+        loss_batch(final_model,loss_func,xb,yb,final_opt)
 
 print("\nFinal model trained.")
 
@@ -286,23 +214,13 @@ checkpoint = {
     "train_scaling_stats": train_scaling_stats
 }
 
-model_filename = (
-    f"fire_response_model_{timestamp}.pth"
-)
+model_filename = (f"fire_response_model_{timestamp}.pth")
 
-params_filename = (
-    f"best_hyperparameters_{timestamp}.json"
-)
+params_filename = (f"best_hyperparameters_{timestamp}.json")
 
-torch.save(
-    checkpoint,
-    model_filename
-)
+torch.save(checkpoint, model_filename)
 
-with open(
-    params_filename,
-    "w"
-) as f:
+with open(params_filename, "w") as f:
     json.dump(
         {
             "hyperparameters": best_params,
@@ -312,14 +230,9 @@ with open(
         indent=4
     )
 
-print(
-    f"\nModel saved to: {model_filename}"
-)
+print(f"\nModel saved to: {model_filename}")
 
-print(
-    f"Hyperparameters saved to: "
-    f"{params_filename}"
-)
+print(f"Hyperparameters saved to: {params_filename}")
 
 # Evaluate best model
 
