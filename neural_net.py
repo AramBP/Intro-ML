@@ -21,7 +21,6 @@ def get_data(train_ds, valid_ds, batch_size, shuffle=True):
     )
 
 def get_model(in_features, out_features, learning_rate, n_hidden_layers, weight_decay, neurons_hidden=None, dropout_rate=0.2):
-
     if neurons_hidden is None:
         neurons_hidden = int((in_features + out_features) / 2)
 
@@ -145,6 +144,113 @@ def kcrossfold(k, param_grid, data_train, loss_func):
 
   return best_params, best_loss
 
+def tune_params(data_train):
+  # Hyperparameter tuning
+  param_grid = {
+      "learning_rate": [1e-5, 1e-4, 1e-3, 1e-2],
+      "weight_decay": [0, 1e-5, 1e-4, 1e-3, 1e-2],
+      "hidden_layers": [1, 2, 3, 4],
+      "neurons_hidden": [16, 32, 64, 128, 256, 512],
+      "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5], 
+  }
+
+  best_params, best_loss = kcrossfold(2, param_grid, data_train, loss_func)
+  return best_params, best_loss
+
+  X_train_final, train_scaling_stats = preprocess(data_train.drop(columns=["Response"]))
+  X_train_final = torch.tensor(X_train_final.to_numpy(dtype=np.float32))
+  y_train_final = torch.tensor(data_train[["Response"]].to_numpy(dtype=np.float32))
+
+  y_mean = y_train_final.mean()
+  y_std = y_train_final.std()
+
+  y_train_final = (y_train_final - y_mean) / y_std
+
+  train_ds = TensorDataset(X_train_final, y_train_final)
+
+  train_dl = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+
+  final_model, final_opt = get_model(
+      X_train_final.shape[1], 
+      out_features=1,
+      learning_rate=best_params["learning_rate"],
+      n_hidden_layers=best_params["hidden_layers"],
+      weight_decay=best_params["weight_decay"],
+      neurons_hidden=best_params["neurons_hidden"],
+      dropout_rate=best_params["dropout_rate"]
+  )
+
+  for epoch in range(epochs):
+      final_model.train()
+      for xb, yb in train_dl:
+          loss_batch(final_model,loss_func,xb,yb,final_opt)
+
+  print("\nFinal model trained.")
+
+  #Save model and hyperparameters
+  timestamp = datetime.now().strftime(
+      "%Y%m%d_%H%M%S"
+  )
+
+  checkpoint = {
+      "model_state_dict": final_model.state_dict(),
+      "hyperparameters": best_params,
+      "cv_loss": best_loss,
+      "y_mean": y_mean.item(),
+      "y_std": y_std.item(),
+      "train_scaling_stats": train_scaling_stats
+  }
+
+  model_filename = (f"fire_response_model_{timestamp}.pth")
+
+  params_filename = (f"best_hyperparameters_{timestamp}.json")
+
+  torch.save(checkpoint, model_filename)
+
+  with open(params_filename, "w") as f:
+      json.dump(
+          {
+              "hyperparameters": best_params,
+              "cv_loss": best_loss
+          },
+          f,
+          indent=4
+      )
+
+  print(f"\nModel saved to: {model_filename}")
+
+  print(f"Hyperparameters saved to: {params_filename}")
+
+def benchmarks(data_train, data_valid):
+  X_train_sk, scaling_stats = preprocess(
+      data_train.drop(columns=["Response"])
+  )
+
+  X_valid_sk, _ = preprocess(
+      data_valid.drop(columns=["Response"]),
+      scaling_stats
+  )
+
+  X_valid_sk = X_valid_sk.reindex(
+      columns=X_train_sk.columns,
+      fill_value=0
+  )
+  # Benchmark regressions
+  # Linear Regression, Ridge and Lasso regression for comparison (no cross validation yet)
+  models = {
+      "Linear Regression": LinearRegression(),
+      "Ridge Regression": Ridge(alpha=1.0),
+      "Lasso Regression": Lasso(alpha=0.1)
+  }
+
+  for name, model in models.items():
+      model.fit(X_train_sk, data_train["Response"])
+      pred = model.predict(X_valid_sk)
+
+      print(f"\n=== {name} ===")
+      print("MSE:", mean_squared_error(data_valid["Response"], pred))
+      print("R² :", r2_score(data_valid["Response"], pred))
+
 data = pd.read_csv("data/fire_response_train.csv")
 # Split training data 80/20
 perm = torch.randperm(data.shape[0])
@@ -158,90 +264,9 @@ batch_size = 64
 epochs = 30
 
 loss_func = nn.MSELoss()
-
-# Hyperparameter tuning
-param_grid = {
-    "learning_rate": [1e-5, 1e-4, 1e-3, 1e-2],
-    "weight_decay": [0, 1e-5, 1e-4, 1e-3, 1e-2],
-    "hidden_layers": [1, 2, 3, 4],
-    "neurons_hidden": [16, 32, 64, 128, 256, 512],
-    "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5], 
-}
-
-best_params, best_loss = kcrossfold(2, param_grid, data_train, loss_func)
-
-X_train_final, train_scaling_stats = preprocess(data_train.drop(columns=["Response"]))
-X_train_final = torch.tensor(X_train_final.to_numpy(dtype=np.float32))
-y_train_final = torch.tensor(data_train[["Response"]].to_numpy(dtype=np.float32))
-
-y_mean = y_train_final.mean()
-y_std = y_train_final.std()
-
-y_train_final = (y_train_final - y_mean) / y_std
-
-train_ds = TensorDataset(X_train_final, y_train_final)
-
-train_dl = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
-
-final_model, final_opt = get_model(
-    X_train_final.shape[1], 
-    out_features=1,
-    learning_rate=best_params["learning_rate"],
-    n_hidden_layers=best_params["hidden_layers"],
-    weight_decay=best_params["weight_decay"],
-    neurons_hidden=best_params["neurons_hidden"],
-    dropout_rate=best_params["dropout_rate"]
-)
-
-for epoch in range(epochs):
-    final_model.train()
-    for xb, yb in train_dl:
-        loss_batch(final_model,loss_func,xb,yb,final_opt)
-
-print("\nFinal model trained.")
-
-#Save model and hyperparameters
-timestamp = datetime.now().strftime(
-    "%Y%m%d_%H%M%S"
-)
-
-checkpoint = {
-    "model_state_dict": final_model.state_dict(),
-    "hyperparameters": best_params,
-    "cv_loss": best_loss,
-    "y_mean": y_mean.item(),
-    "y_std": y_std.item(),
-    "train_scaling_stats": train_scaling_stats
-}
-
-model_filename = (f"fire_response_model_{timestamp}.pth")
-
-params_filename = (f"best_hyperparameters_{timestamp}.json")
-
-torch.save(checkpoint, model_filename)
-
-with open(params_filename, "w") as f:
-    json.dump(
-        {
-            "hyperparameters": best_params,
-            "cv_loss": best_loss
-        },
-        f,
-        indent=4
-    )
-
-print(f"\nModel saved to: {model_filename}")
-
-print(f"Hyperparameters saved to: {params_filename}")
-
 # Evaluate best model
 
-X_test, _ = preprocess(
-    data_valid.drop(
-        columns=["Response"]
-    ),
-    train_scaling_stats
-)
+X_test, _ = preprocess(data_valid.drop(columns=["Response"]), train_scaling_stats)
 
 X_test = X_test.reindex(
     columns=preprocess(
@@ -274,32 +299,3 @@ nn_pred = nn_pred.numpy().flatten()
 print("\n=== Neural Network ===")
 print("MSE:", mean_squared_error(data_valid["Response"], nn_pred))
 print("R² :", r2_score(data_valid["Response"], nn_pred))
-
-X_train_sk, scaling_stats = preprocess(
-    data_train.drop(columns=["Response"])
-)
-
-X_valid_sk, _ = preprocess(
-    data_valid.drop(columns=["Response"]),
-    scaling_stats
-)
-
-X_valid_sk = X_valid_sk.reindex(
-    columns=X_train_sk.columns,
-    fill_value=0
-)
-# Benchmark regressions
-# Linear Regression, Ridge and Lasso regression for comparison (no cross validation yet)
-models = {
-    "Linear Regression": LinearRegression(),
-    "Ridge Regression": Ridge(alpha=1.0),
-    "Lasso Regression": Lasso(alpha=0.1)
-}
-
-for name, model in models.items():
-    model.fit(X_train_sk, data_train["Response"])
-    pred = model.predict(X_valid_sk)
-
-    print(f"\n=== {name} ===")
-    print("MSE:", mean_squared_error(data_valid["Response"], pred))
-    print("R² :", r2_score(data_valid["Response"], pred))
