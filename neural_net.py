@@ -2,6 +2,7 @@ import torch
 import numpy as np
 import pandas as pd
 import json
+import random
 from datetime import datetime
 
 from itertools import product
@@ -144,17 +145,22 @@ def prepare_folds(k, data_train, seed=0):
     return folds
 
 
-def kcrossfold(k, param_grid, data_train, loss_func):
+def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=60, seed=0):
     folds = prepare_folds(k, data_train)  # done ONCE
     best_loss, best_params = float("inf"), None
 
-    for lr, wd, layers, neurons, dropout in product(
+    # Sample n_iter distinct configs from the full grid
+    all_configs = list(product(
         param_grid["learning_rate"],
         param_grid["weight_decay"],
         param_grid["hidden_layers"],
         param_grid["neurons_hidden"],
         param_grid["dropout_rate"],
-    ):
+    ))
+    rng = random.Random(seed)
+    configs = rng.sample(all_configs, min(n_iter, len(all_configs)))
+
+    for lr, wd, layers, neurons, dropout in configs:       
         fold_losses = []
         for train_ds, valid_ds, in_features, out_features in folds:
             train_dl, valid_dl = get_data(train_ds, valid_ds, batch_size)
@@ -194,7 +200,7 @@ def tune_params(k, data_train, batch_size, epochs, loss_func):
         "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
     }
 
-    best_params, best_loss = kcrossfold(2, param_grid, data_train, loss_func)
+    best_params, best_loss = kcrossfold(k, param_grid, data_train, loss_func, epochs, batch_size)
     # Save hyperparameters to json    
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     params_filename = f"best_hyperparameters_{timestamp}.json"
@@ -323,13 +329,19 @@ data_train = data.iloc[:split]
 data_valid = data.iloc[split:]
 
 batch_size = 64
-epochs = 30
+epochs = 100
 
 loss_func = nn.MSELoss()
 
+
+"""
 with open("best_hyperparameters_20261127_102559.json", "r") as f:
     best_params = json.load(f)
 
 hyperparameters = best_params["hyperparameters"]
 cv_loss = best_params["cv_loss"]
+"""
+k = 10
+best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
+benchmarks(data_train, data_valid)
 eval_final_model(hyperparameters, cv_loss, data_valid, data_train, batch_size, epochs)
