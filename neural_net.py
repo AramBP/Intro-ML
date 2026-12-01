@@ -80,6 +80,7 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience=10):
     best_weights = None
     patience_counter = 0
 
+    nepochs = epochs
     for epoch in range(epochs):
         model.train()
         for xb, yb in train_dl:
@@ -104,13 +105,14 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience=10):
 
         if patience_counter >= patience:
             print(f"Early stopping at epoch {epoch+1}")
+            nepochs = epcoh + 1
             break
 
     # Restore best weights
     if best_weights is not None:
         model.load_state_dict(best_weights)
 
-    return (valid_losses, train_losses)
+    return (valid_losses, train_losses, nepochs)
 
 
 def prepare_folds(k, data_train, seed=0):
@@ -160,6 +162,7 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
     rng = random.Random(seed)
     configs = rng.sample(all_configs, min(n_iter, len(all_configs)))
 
+    epoch_hist = []
     for lr, wd, layers, neurons, dropout in configs:       
         fold_losses = []
         for train_ds, valid_ds, in_features, out_features in folds:
@@ -167,9 +170,10 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
             model, opt = get_model(
                 in_features, out_features, lr, layers, wd, neurons, dropout
             )
-            valid_losses, _ = fit(
+            valid_losses, _, nepochs = fit(
                 epochs, model, loss_func, opt, train_dl, valid_dl, patience=10
             )
+            epoch_hist.append(nepochs)
             fold_losses.append(min(valid_losses))
 
         mean_loss = np.mean(fold_losses)
@@ -179,12 +183,14 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
 
         if mean_loss < best_loss:
             best_loss = mean_loss
+            epoch_mean = sum(epoch_hist)/len(epoch_hist)
             best_params = dict(
                 learning_rate=lr,
                 weight_decay=wd,
                 hidden_layers=layers,
                 neurons_hidden=neurons,
                 dropout_rate=dropout,
+                epoch_mean=epoch_mean
             )
 
     return best_params, best_loss
@@ -193,14 +199,14 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
 def tune_params(k, data_train, batch_size, epochs, loss_func):
     # Hyperparameter tuning
     param_grid = {
-        "learning_rate": [1e-5, 1e-4, 1e-3, 1e-2],
-        "weight_decay": [0, 1e-5, 1e-4, 1e-3, 1e-2],
-        "hidden_layers": [1, 2, 3, 4],
-        "neurons_hidden": [16, 32, 64, 128, 256, 512],
+        "learning_rate": [1e-4, 1e-3, 1e-2],
+        "weight_decay": [0],
+        "hidden_layers": [1, 2],
+        "neurons_hidden": [16, 32, 64, 128],
         "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
     }
 
-    best_params, best_loss = kcrossfold(k, param_grid, data_train, loss_func, epochs, batch_size)
+    best_params, best_loss = kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs)
     # Save hyperparameters to json    
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     params_filename = f"best_hyperparameters_{timestamp}.json"
@@ -236,7 +242,7 @@ def benchmarks(data_train, data_valid):
 
 
 # evaluate the final model and save the model 
-def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size, epochs):
+def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size):
     X_train_final, train_scaling_stats = preprocess(
         data_train.drop(columns=["Response"])
     )
@@ -269,6 +275,8 @@ def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size,
         neurons_hidden=neurons_hidden,
         dropout_rate=dropout_rate,
     )
+    
+    epochs = best_params["epoch_mean"]
 
     for epoch in range(epochs):
         final_model.train()
@@ -329,17 +337,17 @@ data_train = data.iloc[:split]
 data_valid = data.iloc[split:]
 
 batch_size = 64
-epochs = 40
+epochs = 100
 
 loss_func = nn.MSELoss()
-
+"""
 with open("best_parameters.json", "r") as f:
     best_params = json.load(f)
 
 hyperparameters = best_params["hyperparameters"]
 cv_loss = best_params["cv_loss"]
-
+"""
 k = 10
-#best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
+best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
 benchmarks(data_train, data_valid)
-eval_final_model(hyperparameters, cv_loss, data_valid, data_train, batch_size, epochs)
+eval_final_model(best_params, cv_loss, data_valid, data_train, batch_size, epochs)
