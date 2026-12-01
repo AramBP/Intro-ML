@@ -329,19 +329,17 @@ data_train = data.iloc[:split]
 data_valid = data.iloc[split:]
 
 batch_size = 64
-epochs = 100
+epochs = 40
 
 loss_func = nn.MSELoss()
 
-
-"""
-with open("best_hyperparameters_20261127_102559.json", "r") as f:
+with open("best_parameters.json", "r") as f:
     best_params = json.load(f)
 
 hyperparameters = best_params["hyperparameters"]
 cv_loss = best_params["cv_loss"]
-"""
+
 k = 10
-best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
+#best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
 benchmarks(data_train, data_valid)
 eval_final_model(hyperparameters, cv_loss, data_valid, data_train, batch_size, epochs)
