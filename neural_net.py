@@ -112,11 +112,11 @@ loss_func = nn.MSELoss()
 
 # Hyperparameter tuning
 param_grid = {
-    "learning_rate": [1e-4, 1e-3, 1e-2],
-    "weight_decay": [0, 1e-4, 1e-3],
-    "hidden_layers": [1, 2, 3],
-    "neurons_hidden": [32, 64, 128],
-    "dropout_rate": [0.0, 0.2, 0.4]
+    "learning_rate": [1e-5,1e-4, 1e-3, 1e-2],
+    "weight_decay": [0, 1e-5,1e-4, 1e-3, 1e-2],
+    "hidden_layers": [1, 2, 3, 4],
+    "neurons_hidden": [16, 32, 64, 128, 256, 512],
+    "dropout_rate": [0.0, 0.1,0.2, 0.3, 0.4, 0.5], 
 }
 
 
