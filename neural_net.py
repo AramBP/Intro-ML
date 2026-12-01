@@ -147,7 +147,7 @@ def prepare_folds(k, data_train, seed=0):
     return folds
 
 
-def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=60, seed=0):
+def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=60, seed=123):
     folds = prepare_folds(k, data_train)  # done ONCE
     best_loss, best_params = float("inf"), None
 
@@ -199,8 +199,8 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
 def tune_params(k, data_train, batch_size, epochs, loss_func):
     # Hyperparameter tuning
     param_grid = {
-        "learning_rate": [1e-4, 1e-3, 1e-2],
-        "weight_decay": [0],
+        "learning_rate": [1e-4, 3e-4, 1e-3, 3e-3, 1e-2],
+        "weight_decay": [0.0, 0.1, 0.01, 0.001],
         "hidden_layers": [1, 2],
         "neurons_hidden": [16, 32, 64, 128],
         "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5],

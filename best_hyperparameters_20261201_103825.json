@@ -1,0 +1,11 @@
+{
+    "hyperparameters": {
+        "learning_rate": 0.0003,
+        "weight_decay": 0.01,
+        "hidden_layers": 2,
+        "neurons_hidden": 16,
+        "dropout_rate": 0.0,
+        "epoch_mean": 26.730357142857144
+    },
+    "cv_loss": 0.8826933964093527
+}
