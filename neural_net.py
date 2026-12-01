@@ -105,7 +105,7 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience=10):
 
         if patience_counter >= patience:
             print(f"Early stopping at epoch {epoch+1}")
-            nepochs = epcoh + 1
+            nepochs = epoch + 1
             break
 
     # Restore best weights
@@ -199,11 +199,11 @@ def kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs, n_iter=
 def tune_params(k, data_train, batch_size, epochs, loss_func):
     # Hyperparameter tuning
     param_grid = {
-        "learning_rate": [1e-4, 1e-3, 1e-2],
-        "weight_decay": [0],
-        "hidden_layers": [1, 2],
-        "neurons_hidden": [16, 32, 64, 128],
-        "dropout_rate": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
+    "learning_rate": [1e-4, 3e-4, 1e-3, 3e-3, 1e-2],
+    "weight_decay": [0, 1e-5, 1e-4, 1e-3],
+    "hidden_layers": [1, 2],
+    "neurons_hidden": [64, 128, 256],
+    "dropout_rate": [0.0, 0.1, 0.2, 0.3]
     }
 
     best_params, best_loss = kcrossfold(k, param_grid, data_train, loss_func, batch_size, epochs)
