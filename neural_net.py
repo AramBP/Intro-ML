@@ -105,7 +105,7 @@ def fit(epochs, model, loss_func, opt, train_dl, valid_dl, patience=10):
 
         if patience_counter >= patience:
             print(f"Early stopping at epoch {epoch+1}")
-            nepochs = epcoh + 1
+            nepochs = epoch + 1
             break
 
     # Restore best weights
@@ -276,7 +276,7 @@ def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size)
         dropout_rate=dropout_rate,
     )
     
-    epochs = best_params["epoch_mean"]
+    epochs = int(best_params["epoch_mean"])
 
     for epoch in range(epochs):
         final_model.train()
@@ -340,14 +340,13 @@ batch_size = 64
 epochs = 100
 
 loss_func = nn.MSELoss()
-"""
-with open("best_parameters.json", "r") as f:
-    best_params = json.load(f)
 
-hyperparameters = best_params["hyperparameters"]
-cv_loss = best_params["cv_loss"]
-"""
+with open("best_hyperparameters_20261201_100009.json", "r") as f:
+  hyperparameters = json.load(f)
+best_params = hyperparameters["hyperparameters"]
+best_loss = hyperparameters['cv_loss']
+
 k = 10
-best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
+#best_params, best_loss = tune_params(k, data_train, batch_size, epochs, loss_func)
 benchmarks(data_train, data_valid)
-eval_final_model(best_params, cv_loss, data_valid, data_train, batch_size, epochs)
+eval_final_model(best_params, best_loss, data_valid, data_train, batch_size)
