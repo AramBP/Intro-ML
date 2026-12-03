@@ -246,6 +246,7 @@ def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size)
     X_train_final, train_scaling_stats = preprocess(
         data_train.drop(columns=["Response"])
     )
+    feature_columns = X_train_final.columns
     X_train_final = torch.tensor(X_train_final.to_numpy(dtype=np.float32))
     y_train_final = torch.tensor(data_train[["Response"]].to_numpy(dtype=np.float32))
 
@@ -325,7 +326,27 @@ def eval_final_model(best_params, best_loss, data_valid, data_train, batch_size)
     print("\n=== Neural Network ===")
     print("MSE:", mean_squared_error(data_valid["Response"], nn_pred))
     print("R² :", r2_score(data_valid["Response"], nn_pred))
+    # Predict the fire_response_test.csv rows
+    test_path = "data/fire_response_test.csv"
+    data_test = pd.read_csv(test_path)
 
+    X_test, _ = preprocess(
+        data_test.drop(columns=["Response"], errors="ignore"),
+        train_scaling_stats,
+    )
+    X_test = X_test.reindex(columns=feature_columns, fill_value=0)
+    X_test = torch.tensor(X_test.to_numpy(dtype=np.float32))
+
+    final_model.eval()
+    with torch.no_grad():
+        pred_scaled = final_model(X_test).squeeze(1)
+
+    predictions = (pred_scaled * y_std + y_mean).cpu().numpy()
+
+    output = data_test.copy()
+    output["Response_prediction"] = predictions
+    output.to_csv("fire_response_test_predictions.csv", index=False)
+    print("Predictions saved to: fire_response_test_predictions.csv")
 
 data = pd.read_csv("data/fire_response_train.csv")
 # Split training data 80/20
@@ -341,7 +362,7 @@ epochs = 100
 
 loss_func = nn.MSELoss()
 
-with open("best_hyperparameters_20261201_100009.json", "r") as f:
+with open("BEST_PARAMS.json", "r") as f:
   hyperparameters = json.load(f)
 best_params = hyperparameters["hyperparameters"]
 best_loss = hyperparameters['cv_loss']
